@@ -157,13 +157,26 @@ pub(crate) enum Source {
 /// session hook (`agent_lines::for_session`). `root` is the harness's config folder
 /// (`~/.claude` or `$CLAUDE_CONFIG_DIR` for Claude Code).
 ///
-/// Only Claude Code has a SessionStart hook of ours today, so every other harness is `Block`.
+/// Claude Code and Codex have a session hook of ours; every other harness is `Block`.
 /// Claude Code is `Hook` only while its user-level hook is in place and will run: a hook in one
 /// project is not enough, since the block can only go user-wide. Not while hooks are switched
 /// off, and not while opencode reads `~/.claude/CLAUDE.md` as its fallback (it does when its own
 /// global AGENTS.md is missing), since dropping the block there would leave opencode with none.
 pub(crate) fn source(io: &Io, harness: &str, root: &std::path::Path) -> Source {
-    if harness == "claude" && claude_user_hook_runs(io, root) { Source::Hook } else { Source::Block }
+    let hook = match harness {
+        "claude" => claude_user_hook_runs(io, root),
+        "codex" => codex_hook_runs(io, root),
+        _ => false,
+    };
+    if hook { Source::Hook } else { Source::Block }
+}
+
+/// Codex's user-level session hook is ours, its launcher is there, and it ran since Codex's hooks
+/// and config last changed, so Codex trusts and runs it (REN-3028, the stamp impeccable-lead approved).
+fn codex_hook_runs(io: &Io, root: &std::path::Path) -> bool {
+    !impeccable_hook::hook_lib::truthy(io.env.get("IMPECCABLE_HOOK_DISABLED").map(String::as_str))
+        && crate::codex_session::wired(root)
+        && crate::codex_session::stamp_fresh(io, root)
 }
 
 /// Claude Code's config folder for this process: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
@@ -176,7 +189,7 @@ pub(crate) fn claude_root(io: &Io) -> Option<PathBuf> {
 
 /// Whether a harness Loop isn't offered for also reads `harness`'s rule file at `root`: opencode with no global
 /// AGENTS.md of its own falls back to `~/.claude/CLAUDE.md` (Greptile on #1882). Loop's line stays out of such a file,
-/// full or nothing (REN-3045); Claude Code still learns Loop from the MCP server's own instructions.
+/// full or nothing (REN-3045); Claude Code's session hook prints that one line instead (`agent_lines::for_session`).
 pub(crate) fn rule_read_by_unoffered(io: &Io, harness: &str, root: &std::path::Path) -> bool {
     if harness != "claude" || crate::loop_connect::offered("opencode") {
         return false;
@@ -188,14 +201,19 @@ pub(crate) fn rule_read_by_unoffered(io: &Io, harness: &str, root: &std::path::P
 }
 
 fn claude_user_hook_runs(io: &Io, root: &std::path::Path) -> bool {
-    use impeccable_context::hook_wiring::{HOOK_MANIFEST_TARGETS, manifest_is_wired};
-    if impeccable_hook::hook_lib::truthy(io.env.get("IMPECCABLE_HOOK_DISABLED").map(String::as_str)) { return false; }
     if let Some(home) = io.home() {
         let opencode = io.env.get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config")).join("opencode");
         let falls_back = opencode.is_dir() && !opencode.join("AGENTS.md").exists();
         if falls_back && same_dir(root, &home.join(".claude")) { return false; }
     }
+    claude_user_hook_wired(io, root)
+}
+
+/// Claude Code's user-level session hook is ours, its launcher is there, and hooks aren't switched off.
+pub(crate) fn claude_user_hook_wired(io: &Io, root: &std::path::Path) -> bool {
+    use impeccable_context::hook_wiring::{HOOK_MANIFEST_TARGETS, manifest_is_wired};
+    if impeccable_hook::hook_lib::truthy(io.env.get("IMPECCABLE_HOOK_DISABLED").map(String::as_str)) { return false; }
     let settings = root.join("settings.json");
     let target = HOOK_MANIFEST_TARGETS.iter().find(|t| t.provider == ".claude").unwrap();
     manifest_is_wired(&settings.to_string_lossy(), &(target.manifest)()) && user_launcher_exists(&settings)
@@ -203,7 +221,7 @@ fn claude_user_hook_runs(io: &Io, root: &std::path::Path) -> bool {
 
 /// A command's first quoted word, unquoted: `'…'` with the shell's `'\''` for an apostrophe
 /// inside (how `hooks on` quotes a path like /Users/O'Brien), or `"…"` (Windows' Git Bash form).
-fn first_quoted(command: &str) -> Option<String> {
+pub(crate) fn first_quoted(command: &str) -> Option<String> {
     let start = command.find(['\'', '"'])?;
     let quote = command[start..].chars().next()?;
     let mut rest = &command[start + 1..];
