@@ -57,34 +57,17 @@ pub(super) fn step_read(say: &Say, io: &mut Io, step: &Step, read: &Value) {
 /// page and `step` the last step taken. `None` leaves the code to the lines
 /// for Impeccable's own failures and Chrome's.
 pub(super) fn stopped_line(code: &str, who: Option<&str>, page: Option<&str>, step: Option<u64>) -> Option<String> {
-    let see = |words: &str| page.map_or(String::new(), |p| format!(" {words}: {p}"));
-    Some(match code {
-        "left-site" => format!(
-            "Partway through, your page sent the journey to another website, so it stopped there.{}",
-            see("See where")
-        ),
-        "tab-closed" => "The journey's tab was closed, so it stopped. Leave the tab open, then run this again.".into(),
-        "held-too-long" => {
-            "The journey waited on you for over ten minutes, so it ended. No credit was used. Run this again when you're ready.".into()
-        }
-        "unanswered" => format!(
-            "No answer within five minutes, so {} stopped. No credit was used.{}",
-            who.unwrap_or("the persona"),
-            see("See the steps so far")
-        ),
-        "walk-paused" => {
-            "The journey paused in Chrome before it could read the page, so it ended. No credit was used. Run this again.".into()
-        }
-        "sign-in" | "sign-in-wall" => format!(
-            "The first page asked to sign in, and {} had no working sign-in for it. 1. Add or check the app's sign-in in Impeccable. 2. Run this again.",
-            who.unwrap_or("the persona")
-        ),
-        "off-plan" => format!(
-            "{} the page tried a change the plan didn't include, so the journey stopped there. Nothing was sent.",
-            step.map_or("Partway through,".to_string(), |n| format!("At step {n}"))
-        ),
-        _ => return None,
-    })
+    if !["left-site", "tab-closed", "held-too-long", "unanswered", "walk-paused", "sign-in", "sign-in-wall", "off-plan"].contains(&code) {
+        return None;
+    }
+    let step = step.map(|n| n.to_string());
+    let key = match (code, page, &step) {
+        ("left-site" | "unanswered", None, _) => "cli-no-page",
+        ("off-plan", _, None) => "cli-no-step",
+        _ => "cli",
+    };
+    let vars = [("persona", who.unwrap_or_default()), ("page", page.unwrap_or_default()), ("step", step.as_deref().unwrap_or_default())];
+    super::lines::line("ended", code, key, &vars)
 }
 
 /// The object `--json` prints for a journey that has ended: the outcome's
@@ -191,6 +174,14 @@ fn at(i: &Value) -> String {
     }
 }
 
+/// How a journey ended, from the one list the service sends on every door
+/// (`ending.outcome`). `None` from an older service or a value this CLI
+/// doesn't know, which keep the reading from the verdict and the state.
+pub(super) fn ending(raw: &Value) -> Option<&str> {
+    const ENDINGS: [&str; 8] = ["through", "friction", "partway", "out-of-time", "said-no", "stopped", "not-started", "failed"];
+    raw["ending"]["outcome"].as_str().filter(|how| ENDINGS.contains(how))
+}
+
 /// The result's first line, in the web's words for how it ended, and whether
 /// it got through with no issues.
 pub(super) fn headline(
@@ -213,23 +204,37 @@ pub(super) fn headline(
     // The first step the person said No to, as the journey's page names it.
     let said_no = status.steps.iter().find(|s| s.said_no).map(|s| s.n);
     // The service's own judgement when it sends one, as the web reads it; else the outcome's issues, as before.
-    let clean = match status.raw["verdict"]["outcome"].as_str() {
+    let clean = match ending(&status.raw).or(status.raw["verdict"]["outcome"].as_str()) {
         Some(how) => how == "through",
         None => issues_and_stop(outcome).0.is_empty(),
     };
-    let line = match (code, status.state.as_str(), said_no) {
-        // The web's words for how a journey ended (walk-outcome.ts), after the name of who took it.
-        (0, _, _) if clean => ended(who, "Got through", &format!("{on}: {took}.")),
-        (0, _, _) => ended(who, "With friction", &format!("{on}: {took}.")),
-        (_, "done", Some(n)) => ended(who, "Got partway", &format!("{on}: you said No at step {n}. {took}.")),
-        (_, "done", None) => ended(who, "Got partway", &format!("{on}: {took}.")),
-        // Called off or failed is the run's ending, not the persona's: the web keeps those apart from its four words,
-        // so these name who took it and say what happened to the run.
-        (_, "cancelled", _) => format!("{}{on} was cancelled after {steps}.", journey_of(who)),
-        (_, "failed", _) if status.steps.is_empty() && super::never_began(&status.raw) => {
-            format!("{}{on} didn't start.", journey_of(who))
-        }
-        _ => format!("{}{on} stopped partway: {took}.", journey_of(who)),
+    let no = said_no.map_or(String::new(), |n| format!(" at step {n}"));
+    let line = match ending(&status.raw) {
+        // How the service says it ended, the one list on every door, in its words.
+        Some("through") => ended(who, "Got through", &format!("{on}: {took}.")),
+        Some("friction") => ended(who, "With friction", &format!("{on}: {took}.")),
+        Some("partway") => ended(who, "Got partway", &format!("{on}: {took}.")),
+        Some("said-no") => ended(who, "Got partway", &format!("{on}: you said No{no}. {took}.")),
+        Some("out-of-time") => ended(who, "Ran out of time", &format!("{on}: {took}.")),
+        // Stopped by the person, their agent, or journeys switched off: said without naming who.
+        Some("stopped") => format!("{}{on} stopped after {steps}.", journey_of(who)),
+        Some("not-started") => format!("{}{on} didn't start.", journey_of(who)),
+        Some(_) => format!("{}{on} stopped early: {took}.", journey_of(who)),
+        // An older service: its verdict and the journey's state, as before.
+        None => match (code, status.state.as_str(), said_no) {
+            // The web's words for how a journey ended (walk-outcome.ts), after the name of who took it.
+            (0, _, _) if clean => ended(who, "Got through", &format!("{on}: {took}.")),
+            (0, _, _) => ended(who, "With friction", &format!("{on}: {took}.")),
+            (_, "done", Some(n)) => ended(who, "Got partway", &format!("{on}: you said No at step {n}. {took}.")),
+            (_, "done", None) => ended(who, "Got partway", &format!("{on}: {took}.")),
+            // Called off or failed is the run's ending, not the persona's: the web keeps those apart from its four words,
+            // so these name who took it and say what happened to the run.
+            (_, "cancelled", _) => format!("{}{on} was cancelled after {steps}.", journey_of(who)),
+            (_, "failed", _) if status.steps.is_empty() && super::never_began(&status.raw) => {
+                format!("{}{on} didn't start.", journey_of(who))
+            }
+            _ => format!("{}{on} stopped partway: {took}.", journey_of(who)),
+        },
     };
     (line, code == 0 && clean)
 }

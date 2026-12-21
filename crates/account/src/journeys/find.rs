@@ -112,7 +112,9 @@ pub(super) fn list(door: &mut Door, page: Page, say: &Say, io: &mut Io) -> Resul
             Value::String(name) => plain(name),
             p => plain(p["name"].as_str().unwrap_or("")),
         };
-        let how = match (j["verdict"]["words"].as_str(), j["state"].as_str().unwrap_or("")) {
+        // How it ended in the service's words: its `ending` (one list on every door), else its verdict.
+        let words = super::report::ending(j).and(j["ending"]["words"].as_str()).or(j["verdict"]["words"].as_str());
+        let how = match (words, j["state"].as_str().unwrap_or("")) {
             (Some(words), _) => plain(words),
             (None, "walking") => "Still going".into(),
             (None, "queued" | "waiting_for_browser") => "Not started yet".into(),
@@ -173,7 +175,7 @@ fn when(iso: &str) -> String {
 
 /// A 404 with a code the route has no line of its own for, as any read's.
 fn not_found(code: String) -> SessionError {
-    SessionError::Api(ApiError::Status { status: 404, code: Some(code), field: None, apps: vec![] })
+    SessionError::Api(ApiError::Status { status: 404, code: Some(code), field: None, why: None, apps: vec![] })
 }
 
 /// What a link names: the id of the person's own journey, or a shared read.
