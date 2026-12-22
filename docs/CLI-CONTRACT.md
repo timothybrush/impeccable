@@ -2615,11 +2615,13 @@ diagnostics; the POSIX wget fallback retains those diagnostics for every failure
   the service marks `current`, then `Impeccable lines in your agents' rule files:`
   followed by `impeccable switches`'s lines (read on this machine, REN-2056), then
   the setup lines below, so `Next:` stays last. `--json` prints
-  the service's answer as it came. Exit 1, with one line on stderr, when not
-  signed in, when the service has no such read (404: `this account service
+  the service's answer as it came. Exit 1, with one line on stderr, when the
+  service has no such read (404: `this account service
   doesn't offer it yet`), or when the answer isn't `version: 1` with a
   `places` list. Signed out, the one stderr line is `Not signed in. Detection and
-  the skill work without an account.`, with no sign-in or Pro line (REN-3177).
+  the skill work without an account.`, with no sign-in or Pro line (REN-3177),
+  and the exit is 0, since being signed out is an answer here; with `--json`
+  it is 4, as below.
 - The setup lines are at most four: `Connected: ...` (places `on`, and
   `quiet` marked so), `Not connected yet: ...` (`off`; a `needs-pro` place
   is left out while Pro isn't on sale), the agent place's `fix.line` when the service sets one
@@ -3532,6 +3534,14 @@ in your terminal:` and the command; `whoami` prints ``Not signed in. Run
 `<self> login`.`` or ``Your sign-in expired. Run `<self> login`.``. World,
 taste and journeys sign-in lines end the same way.
 
+Every hint that says to sign in names that one command, through the same
+helper: upload and keychain lines, `loop listen`, and the sign-in lines of
+`journeys --help` too. A command that stops because it needs a sign-in exits
+4, the code the journeys help lists: `whoami` signed out, expired or refused
+the keychain move, in text and `--json`; `world` when signed out, expired or
+missing the scope; `status --json` signed out; and journeys. Plain `status`
+signed out still exits 0.
+
 ## DESIGN.md sync
 
 There is no `impeccable health` verb and no `impeccable uploads` verb any more:
@@ -4229,7 +4239,9 @@ shows as `?`), the scores the replay has (`scores.success.value`,
 `scores.delight.value`; one left out or null is not printed, never as 0), then the issues: the review's `findings` when the
 service sends them, worst first (P0 before P1 before P2), each with its
 severity, step, title and its `fix` on the line under it; else the outcome's
-`issues`. Why the journey stopped is a line of its own and never counted:
+`issues`. Their count is the service's `issueCount` when it sends one, the
+same number its list and the extension's History say, else how many are
+listed. Why the journey stopped is a line of its own and never counted:
 `outcome.stop` when the service sends it, else a first issue of a journey that
 didn't get there saying the persona left or ran out of time. `reviewing:
 true` adds a line that the review is still running. Then the replay link and
@@ -4289,7 +4301,8 @@ trying the page. A cancelled journey with no replay names its page.
   the state: a failed journey reads "Site didn't load" when its first page
   didn't load (`unreachable`), "Didn't start" when it never began
   (`startedAt` null), else "Stopped partway"; the result of `journeys
-  status` for either opens "didn't start". `--limit` is 1 to 50. A page shorter
+  status` for either opens "didn't start". The row then says how many
+  issues when `issueCount` is above 0. `--limit` is 1 to 50. A page shorter
   than asked that carries `older` is read on from `older` (at most five
   reads); when `older` is left, the last line names `journeys list --before
   <older>`. With `--pr <n>` (the repository from `--repo`, else the
