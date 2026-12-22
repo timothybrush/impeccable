@@ -3539,8 +3539,9 @@ helper: upload and keychain lines, `loop listen`, and the sign-in lines of
 `journeys --help` too. A command that stops because it needs a sign-in exits
 4, the code the journeys help lists: `whoami` signed out, expired or refused
 the keychain move, in text and `--json`; `world` when signed out, expired or
-missing the scope; `status --json` signed out; and journeys. Plain `status`
-signed out still exits 0.
+missing the scope; `status --json` signed out; `taste` and `taste note` when
+they print the sign-in line; `loop listen` when signed out, expired or refused
+(401); and journeys. Plain `status` signed out still exits 0.
 
 ## DESIGN.md sync
 
@@ -4244,7 +4245,8 @@ same number its list and the extension's History say, else how many are
 listed. Why the journey stopped is a line of its own and never counted:
 `outcome.stop` when the service sends it, else a first issue of a journey that
 didn't get there saying the persona left or ran out of time. `reviewing:
-true` adds a line that the review is still running. Then the replay link and
+true` adds a line that the review is still running; `reviewIncomplete: true`
+one that it didn't finish, so the count is the walk's own. Then the replay link and
 the journey's id, with the `journeys status <id> --steps` command. The first
 line is "Got through" or "With friction" by the service's `verdict` when it
 sends one, else by whether the outcome has issues. A service that sends
@@ -4293,6 +4295,16 @@ outcome with `stoppedEarly` adds a line that the persona stopped before
 trying the page. A cancelled journey with no replay names its page.
 
 - `journeys personas` lists the app's personas by slug, name and role.
+- `journeys personas create "<who they are>" [--device <size>]
+  [--disability <kind>]` makes one of the person's own personas from their
+  words, and `journeys personas remove <slug>` deletes one. Neither reads a
+  repository. When the name the words give is already one of theirs, the
+  service names the persona by another, and the command says which name was
+  taken. A one-word goal of `create` or `remove` is refused with the persona
+  command, never started as a journey. `not-pro` names Impeccable Pro and
+  links its trial on the Plan page. A service without these doors answers
+  a 404 with no code, which reads as `not-built` (the terminal can't do
+  this yet), never as journeys being off.
 - `journeys saved` lists the app's saved journeys.
 - `journeys list [--repo <owner/name>] [--limit <n>] [--before <time>]`
   lists the person's own journeys, newest first: id, when it started, who
@@ -4302,7 +4314,8 @@ trying the page. A cancelled journey with no replay names its page.
   didn't load (`unreachable`), "Didn't start" when it never began
   (`startedAt` null), else "Stopped partway"; the result of `journeys
   status` for either opens "didn't start". The row then says how many
-  issues when `issueCount` is above 0. `--limit` is 1 to 50. A page shorter
+  issues when `issueCount` is above 0, and that its review didn't finish
+  when `reviewIncomplete` is true. `--limit` is 1 to 50. A page shorter
   than asked that carries `older` is read on from `older` (at most five
   reads); when `older` is left, the last line names `journeys list --before
   <older>`. With `--pr <n>` (the repository from `--repo`, else the
@@ -4310,6 +4323,12 @@ trying the page. A cancelled journey with no replay names its page.
   request, every push, each with the commit it ran on (`head`, short), how
   many issues its review kept (`findings`; nothing when null) and
   its replay link.
+  `--state <state>`, `--after <time>` and `--app <key>` narrow it as MCP's
+  `journey.list` does (`--app` with the repository from `--repo`, else the
+  checkout); every filter goes on each page read and on the `--before` hint.
+  A row ends with its repository (`repo`) when the service sends one. A list
+  that is empty under a filter says `No journeys match <the flags given>.`;
+  only an unfiltered one says `No journeys yet.`
 - `journeys status <id | run id | link> [--wait <seconds>] [--steps]` reads how a
   journey went or where it stands, following it for at most that long first.
   A link to the journey's page (`…/outings/<id>`) is read by the id in it;
@@ -4322,6 +4341,15 @@ trying the page. A cancelled journey with no replay names its page.
   once more if it goes unanswered; with `--wait`, no read starts after that
   time and none runs past it (the first gets at least 2 seconds).
 - `journeys stop <id>` calls one off.
+- `journeys still <id> <step>` reads one step's picture with the CLI's login
+  (`GET /cli/v1/journeys/<id>/stills/<n>`; only the journey's starter gets
+  it), saves it in the temp folder as `impeccable-journey-<id>-step-<n>.<ext>`
+  and prints the path, so an agent with no web sign-in can open it. A
+  `no-outing` 404 reads the journey's status: one that reads exits 2 with
+  `no-still`, naming the steps that have a picture when the step asked for
+  is past its last; one that doesn't is `no-outing`. A 404 with no code is a
+  service from before the route, `not-built` (exit 2) when the journey
+  itself reads there.
 - `journeys answer <id> yes|no|continue` answers what a journey waits on: a
   plan held for its yes, the Yes or No it stands on, or `continue` once the
   person has signed in themselves in the journey's tab. It takes the id or a
@@ -4350,6 +4378,18 @@ trying the page. A cancelled journey with no replay names its page.
   need). When the answer's `chrome.grants` is false (an extension too old to
   take answers from here), a taken Yes or No says it was noted and gives the
   update link.
+- `journeys share <id> [--revoke]` makes the link an ended journey's page
+  makes with Share: anyone with it can watch the journey without signing
+  in, for 30 days. Only its hash is kept, so a second share turns the first
+  link off. The link goes to stdout, with a line before and after it (on
+  stderr with `--json`, which prints the service's answer as sent).
+  `--revoke` turns the link off. It takes the id or a link to the journey's
+  page; `--revoke` with any other journeys command is bad usage. Refusals,
+  each with its own line, exit 2: 404 `no-outing`, 403 `no-access` (GitHub
+  doesn't let the person write to the journey's repository now), 409
+  `not-ended` and 409 `not-shareable`. A journey in the person's own space
+  shares the same way. A bare 404 where the journey itself reads is
+  `not-built`.
 
 The plan. A Chrome start with `--url` and a goal (not `--pr`, a saved
 journey or `--save`) may come back with a plan: `plan.steps`, each `{text,
@@ -4508,7 +4548,7 @@ service adds reaches a script without a new CLI); `{id, state, device, page}`
 for `--detach` (with `needs`, `chrome` and `chromeUntil` when sent); `{id, state, steps,
 issues, transcript, device, page, needs?, chrome?}` for a journey still
 going or waiting on the person; `{state: "needs_confirm", plan}` for a plan
-that waits for a yes; the service's answer as sent for `journeys answer`; `{journeys: [...]}` for several devices; the service's
+that waits for a yes; the service's answer as sent for `journeys answer`; `{id, step, file}` for `journeys still`; `{journeys: [...]}` for several devices; the service's
 answer as sent for `journeys list` (several pages read on: `{journeys,
 older?}`); `{shared}` for a share link;
 `{error, device?, id?}` for anything that stopped the command, where `error`
@@ -4542,6 +4582,13 @@ Requests, all on the account service with the CLI grant:
 - `GET /cli/v1/personas?repo=<owner/name>&app=<key>` answers `{personas:
   [{slug, name, role, device?}]}`; `app` is required, and the refusals are
   those of `/cli/v1/workflows`.
+- `POST /cli/v1/personas` with `{description, requestId, device?,
+  disability?}` (scope `personas:write`) makes one of the person's own
+  personas and answers `{slug, persona: {name, role, situation?},
+  taken?}`; `taken` is the name of theirs the words gave, when the new one
+  goes by another. `POST /cli/v1/personas/<slug>/remove` answers
+  `{removed}`. Their refusals are `invalid`, `not-found`, `limit`, `quota`,
+  `not-pro`, `no-own-terms` and `not-enabled`; a failed draft is a 502.
 - `GET /cli/v1/journeys/<id>` answers `{id, state, steps, outcome, error,
   device, page?}`. `state` is one of `queued`, `waiting_for_browser`,
   `walking`, `done`, `failed`, `cancelled`; `outcome` is null until it ends.
@@ -4581,6 +4628,10 @@ Requests, all on the account service with the CLI grant:
   lookup reads `lookup` as a journey's id and answers `no-outing`; the CLI
   then asks for the list, and a bare 404 there makes it `not-built` too.
 - `POST /cli/v1/journeys/<id>/cancel` with `{}` answers `{id, state}`.
+- `POST /cli/v1/journeys/<id>/share` with `{}` answers `{id, link,
+  expiresAt}`; with `{revoke: true}`, `{id, link: null, expiresAt: null}`.
+  A `link` that isn't an http(s) address (or isn't null after `revoke`) is
+  `outdated`.
 - `GET /cli/v1/workflows?repo=&app=` answers `{errands: [...]}`;
   `POST /cli/v1/workflows` saves one for `--save` and answers `{errand}`.
 
